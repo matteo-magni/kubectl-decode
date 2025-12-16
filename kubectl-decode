@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+help() {
+    cat >&2 <<EOF
+Decode kubernetes secrets
+
+Examples:
+    # Decode a secret in a namespace
+    kubectl decode -n a-namespace secret-one
+
+    # Decode a secret from STDIN
+    kubectl get -n a-namespace secret-one -o yaml | kubectl decode -
+
+Options:
+    -n, --namespace='':
+        If present, the namespace scope for this CLI request
+    --cluster='':
+        The name of the kubeconfig cluster to use
+    --context='':
+        The name of the kubeconfig context to use
+    --kubeconfig='':
+        Path to the kubeconfig file to use for CLI requests
+    -h, --help:
+        Prints this help and exits
+
+EOF
+
+usage
+}
+
+usage() {
+    cat >&2 <<EOF
+Usage:
+    $(basename $0) [-h|--help] [--kubeconfig KUBECONFIG] [--cluster CLUSTER] [--context CONTEXT] [-n|--namespace NAMESPACE] SECRET
+EOF
+}
+
+prereqs() {
+    set +e
+    yq >/dev/null 2>&1
+    [[ $? != 0 ]] && echo "Error: yq is missing" >&2 && exit 99
+    set -e
+}
+
+main() {
+
+    prereqs
+
+    ARGS=
+    SECRET_NAME=
+    while [[ ${1:-} != "" ]]; do
+        case "$1" in
+            -n | --namespace | --namespace=* | --kubeconfig | --kubeconfig=* | --cluster | --cluster=* | --context | --context=*)
+                ARGS="${ARGS} $1"
+                [[ $1 =~ = ]] || { ARGS="${ARGS} $2" && shift ; }
+                ;;
+            -h | --help ) help && exit ;;
+            *)
+                [[ "${SECRET_NAME}" == "" ]] || { echo -e "Error: too many secrets were specified\n" >&2 && usage && exit 101 ; }
+                SECRET_NAME=$1
+                ;;
+        esac
+        shift
+    done
+
+    if [[ "${SECRET_NAME}" == "-" ]]; then
+        yq '.data' <<<"$(cat)" | secret_data_decode
+    else
+        kubectl ${ARGS} get secret ${SECRET_NAME} -o jsonpath='{.data}' | secret_data_decode
+    fi
+}
+
+secret_data_decode() {
+    yq -P 'to_entries|map(.|=.value=(.value|@base64d))|from_entries'
+}
+
+main $*
